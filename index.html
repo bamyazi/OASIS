@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OASIS Racing</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./game.css">
+</head>
+<body>
+  <main id="game" aria-label="OASIS Racing">
+    <canvas id="world" width="1600" height="900"></canvas>
+    <canvas id="hud" width="1600" height="900"></canvas>
+    <section id="loading" role="status">
+      <h1>OASIS RACING</h1>
+      <progress max="100" value="0"></progress>
+      <p id="status">STARTING ENGINE</p>
+      <button hidden>RELOAD</button>
+    </section>
+    <div id="warning" hidden>Storage unavailable. Progress will last for this session.</div>
+  </main>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>
