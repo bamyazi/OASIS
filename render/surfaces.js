@@ -10,6 +10,22 @@ export class Surfaces {
         }
     }
 
+    // Main-camera rivals share the same vertex and index buffers as the
+    // player's body. Only the range passed to the draw call changes.
+    appendTraffic(split, vertices, indices) {
+        const subset = this.partition(vertices, indices, null);
+        if (!split.sorted || !subset.sorted) return;
+        const base = split.sorted.length;
+        const combined = new Uint32Array(base + indices.length);
+        combined.set(split.sorted);
+        combined.set(subset.sorted, base);
+        split.sorted = combined;
+        for (const part of split.parts) {
+            const range = subset.parts.find(candidate => candidate.name === part.name);
+            if (range) part.traffic = {...range, first:base + range.first};
+        }
+    }
+
     partition(vertices, indices, cells) {
         const data = new Float32Array(vertices.buffer, vertices.byteOffset, vertices.byteLength / 4);
         const length = indices ? indices.length : data.length / 12;

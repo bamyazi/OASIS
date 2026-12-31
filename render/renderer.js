@@ -1,6 +1,6 @@
 import { FramePacing } from "./pacing.js";
 import { Surfaces } from "./surfaces.js";
-import { Library } from "./library.js";
+import { Library, trafficIndices } from "./library.js";
 import { programs } from "./program.js";
 import { bindings } from "./bindings.js";
 import { materials } from "./materials.js";
@@ -12,11 +12,13 @@ export async function createRenderer(canvas, runtimeTask, catalog, report) {
     const gl = canvas.getContext("webgl2", {alpha:false, antialias:false, powerPreference:"high-performance"});
     if (!gl) throw new Error("WebGL 2 is required. Enable hardware acceleration or try another browser.");
     const {views, images, resize} = createTargets(gl);
-    const pacing = new FramePacing();
-    const [{handles, groups}, maps, runtime] = await Promise.all([
-        programs(gl, report), materials(gl), runtimeTask
+    // Pin the main camera and its buffers for matching desktop captures.
+    const native = new URLSearchParams(location.search).get("quality") === "native";
+    const pacing = native ? null : new FramePacing();
+    const [{handles, groups}, maps, runtime, traffic] = await Promise.all([
+        programs(gl, report), materials(gl), runtimeTask, native ? new Map() : trafficIndices(catalog)
     ]);
-    const library = new Library(gl, runtime, catalog, new Surfaces(groups));
+    const library = new Library(gl, runtime, catalog, new Surfaces(groups), traffic);
     const passes = bindings(gl, handles, {...images, ...maps});
     const frame = new Frame(gl, library, images);
     const draw = pipeline(gl, views, passes, frame);
@@ -27,12 +29,12 @@ export async function createRenderer(canvas, runtimeTask, catalog, report) {
         const camera = new Float32Array(bytes.buffer, args[0], 80);
         const racing = camera[73] === 0;
         const wetNight = camera[59] > .5 && camera[67] > 0;
-        const scale = pacing.sample(performance.now(), racing, wetNight);
+        const scale = pacing?.sample(performance.now(), racing, wetNight);
         if (scale) resize(scale);
         const scene = frame.upload(bytes, views.scene, ...args);
         if (scene) draw(scene);
     }
-    return {library, api: {
+    return {gl, library, api: {
         upload: library.upload.bind(library),
         model: library.model.bind(library),
         scene: () => library.metadata,

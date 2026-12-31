@@ -1,8 +1,27 @@
 import { request, unpack } from "../host/assets.js";
 import { Mesh, readPack } from "./mesh.js";
 
+// The optional pack contains only indices into the corresponding body mesh.
+// Load alongside the other assets, then let each model use its own slice.
+export async function trafficIndices(catalog) {
+    const entries = new Map();
+    if (!catalog.traffic) return entries;
+    const data = new Uint32Array(await unpack(catalog.traffic));
+    let start = 0;
+    while (start < data.length) {
+        const id = data[start++];
+        const count = data[start++];
+        if (!count || count % 3 || start + count > data.length || !catalog.cars[id - 1])
+            throw Error("Invalid traffic pack");
+        entries.set(id, data.subarray(start, start + count));
+        start += count;
+    }
+    return entries;
+}
+
 export class Library {
-    constructor(gl, runtime, catalog, surfaces) {
+    constructor(gl, runtime, catalog, surfaces, traffic) {
+        this.traffic = traffic;
         this.surfaces = surfaces;
         this.gl = gl;
         this.runtime = runtime;
@@ -45,7 +64,7 @@ export class Library {
         async function next(lib) {
             while (queue.length) {
                 const [name, id] = queue.pop();
-                const [mesh] = readPack(lib.gl, lib.surfaces, await unpack(name), false);
+                const [mesh] = readPack(lib.gl, lib.surfaces, await unpack(name), false, lib.traffic?.get(id));
                 lib.meshes.set(id, mesh);
             }
         }

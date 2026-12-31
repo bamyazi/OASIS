@@ -72,12 +72,8 @@ export function createTargets(gl) {
     function resize(scale) {
         const width = 1600 * scale;
         const height = 900 * scale;
-        // Tone-map at the same resolution as the world, then let the
-        // browser upscale the result behind the independent 900p HUD.
-        gl.canvas.width = width;
-        gl.canvas.height = height;
-        views.screen.width = width;
-        views.screen.height = height;
+        // Keep presentation and the HUD at the same native resolution.
+        // Resizing the canvas here also clears the browser's back buffer.
         gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
         gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, width, height);
         // Bindings hold references to the image objects. Replace their

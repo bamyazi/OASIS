@@ -7,7 +7,7 @@ const vertexSize = 48;
 export const instanceSize = 112;
 
 export class Mesh {
-    constructor(gl, surfaces, vertices, indices = null, cells = null) {
+    constructor(gl, surfaces, vertices, indices = null, cells = null, traffic = null) {
         this.gl = gl;
         this.cells = cells;
         this.extent = !indices && vertices.byteLength >= 48 * 96 ? localExtents(vertices) : null;
@@ -23,6 +23,7 @@ export class Mesh {
             gl.vertexAttribPointer(slot, n, gl.FLOAT, false, vertexSize, offset);
         }
         const split = surfaces.partition(vertices, indices, cells);
+        if (traffic) surfaces.appendTraffic(split, vertices, traffic);
         this.parts = split.parts;
         this.surface = split.name;
         this.water = split.name === "WaterPS" || !!split.parts?.some(part => part.name === "WaterPS");
@@ -106,7 +107,7 @@ export function frustum(vp) {
     };
 }
 
-export function readPack(gl, surfaces, bytes, scenery) {
+export function readPack(gl, surfaces, bytes, scenery, traffic) {
     const ints = new Uint32Array(bytes);
     const floats = new Float32Array(bytes);
     let i = 0;
@@ -124,7 +125,7 @@ export function readPack(gl, surfaces, bytes, scenery) {
         i += length;
         const indices = new Uint32Array(bytes, i * 4, count);
         i += count;
-        const mesh = new Mesh(gl, surfaces, vertices, indices, scenery ? cells : null);
+        const mesh = new Mesh(gl, surfaces, vertices, indices, scenery ? cells : null, traffic);
         const detail = !scenery && vehicleDetail(vertices, indices);
         if (detail) mesh.compact = new Mesh(gl, surfaces, detail.vertices, detail.indices);
         result.push(mesh);

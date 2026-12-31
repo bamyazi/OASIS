@@ -1,5 +1,6 @@
 import { dotnet } from "./_framework/dotnet.js";
 import { createAudio } from "./host/audio.js";
+import { FrameQueue } from "./host/frameQueue.js";
 import { FrameClock } from "./host/frameClock.js";
 import { bindInput } from "./host/input.js";
 import { createHud } from "./host/hud.js";
@@ -73,23 +74,26 @@ async function start() {
     loading("PREPARING GRID", 70);
     game.Start(storage());
     let running = true;
-    let active = true;
+    let active = document.hasFocus() && !document.hidden;
+    const queue = new FrameQueue(renderer.gl);
     const clock = new FrameClock();
     audio.start(() => {
         if (running && active) game.MixAudio();
     }, fail);
     const poll = bindInput(game, audio, value => {
         active = value;
+        queue.reset();
         clock.reset();
     });
 
     async function frame(now) {
         if (!running) return;
-        if (active) {
+        if (active || !panel.hidden) {
             poll();
             const route = game.Update(clock.advance(now));
             if (route < 0) {
                 running = false;
+                queue.reset();
                 game.Stop();
                 audio.close?.();
                 stop("SESSION ENDED");
@@ -109,12 +113,17 @@ async function start() {
                 game.Draw();
                 clock.reset();
             }
+            queue.submitted();
             panel.hidden = true;
         }
         requestAnimationFrame(tick);
     }
     function tick(now) {
-        frame(now).catch(fail);
+        if (active && !queue.ready()) {
+            setTimeout(tick, 2);
+            return;
+        }
+        frame(queue.sample(now, performance.now())).catch(fail);
     }
     requestAnimationFrame(tick);
 }

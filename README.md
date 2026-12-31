@@ -6,6 +6,8 @@ Race nine rivals on 11 courses, from the streets of Night Market to the snow at 
 
 Open the game on a desktop computer with hardware acceleration enabled. Microsoft Edge supports the WebGL 2 and WebAssembly features the game uses. The first visit downloads the game assets and compiles the shaders, so allow time for the loading screen to finish.
 
+For a sharper picture on a fast graphics card, [play at a fixed 1600 × 900](https://bamyazi.github.io/OASIS/?quality=native). The standard link adjusts resolution during busy races.
+
 ## Start a race
 
 Use the arrow keys and **Enter** to choose **Arcade**, select a course and start the race. Progress is saved in the current browser.

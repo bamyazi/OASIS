@@ -35,18 +35,23 @@ export function drawVisible(mesh, data, first, count, buffer, visible, part) {
     const extent = mesh.extent;
     const gap = mesh.count >= 1800 ? 0 : 4;
     const end = first + count;
+    let range = part;
     let start = -1;
     let last = -1;
     for (let i = first; i < end; i++) {
         const m = i * stride;
         const area = bounds(extent, data, m);
         if (!visible(area, data[m+12], data[m+13], data[m+14])) continue;
-        if (start !== -1 && i > last + 1 + gap) {
-            mesh.draw(start, last - start + 1, buffer, null, part);
+        // DrawList.SetTraffic assigns skin 1 to the player and later
+        // slots to rivals. Use the original instance before skin cleanup.
+        const next = part?.traffic && data[m+26] > 1 ? part.traffic : part;
+        if (start !== -1 && (i > last + 1 + gap || range !== next)) {
+            mesh.draw(start, last - start + 1, buffer, null, range);
             start = -1;
         }
+        range = next;
         if (start === -1) start = i;
         last = i;
     }
-    if (start !== -1) mesh.draw(start, last - start + 1, buffer, null, part);
+    if (start !== -1) mesh.draw(start, last - start + 1, buffer, null, range);
 }

@@ -17,8 +17,9 @@ export class FrameClock {
 
     advance(now) {
         const previous = this.previous;
+        if (previous !== null && now <= previous) return 0;
         this.previous = now;
-        if (previous === null || now <= previous) return 0;
+        if (previous === null) return 0;
 
         // Keep the fractional tick for later frames. Bound time lost to
         // long stalls in the same way as the shared driving loop.

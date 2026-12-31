@@ -17,6 +17,7 @@ export class FramePacing {
         this.elapsed = 0;
         this.slowWindows = 0;
         this.headroom = 0;
+        this.stalled = false;
     }
 
     sample(now, racing, wetNight = false) {
@@ -39,14 +40,18 @@ export class FramePacing {
         }
         // A route download breaks the measurement window, but keep the
         // last complete menu samples for the upcoming grid.
-        if (dt > 200 || dt <= 0) {
+        if (dt <= 0 || (dt > 200 && !this.stalled)) {
             this.reset(now);
+            this.stalled = dt > 200;
             return;
         }
+        this.stalled = dt > 200;
         this.last = now;
-        this.elapsed += dt;
+        // A loaded GPU can miss several frames in a row. Count persistent
+        // stalls without letting one blocked frame dominate a normal window.
+        this.elapsed += Math.min(dt, 100);
         this.frames++;
-        if (this.elapsed < windowMs || this.frames < 10) return;
+        if (this.elapsed < windowMs) return;
 
         const average = this.elapsed / this.frames;
         if (!racing) this.slowMenus = average > 19 ? this.slowMenus + 1 : 0;

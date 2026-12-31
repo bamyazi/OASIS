@@ -67,8 +67,7 @@ export class Frame {
                 pass,
                 mesh,
                 draw:(visible, part, secondary) => {
-                    // The main camera always gets the original silhouette, even
-                    // if another instance of this model enters or leaves view.
+                    // Secondary cameras use a separate mesh for every car.
                     const model = secondary && mesh.compact ? mesh.compact : mesh;
                     if (cull && visible) {
                         drawVisible(model, data, first, amount, this.instances, visible, part);
