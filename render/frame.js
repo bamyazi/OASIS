@@ -1,7 +1,22 @@
 import { LampShadows } from "./lampShadows.js";
 import { VehicleSkin } from "./vehicleSkin.js";
-import { instanceSize } from "./mesh.js";
+import { WheelMap } from "./wheelMap.js";
+import { frustum, instanceSize } from "./mesh.js";
 import { drawVisible } from "./visibility.js";
+import { waveHeight } from "./oceanGrid.js";
+import { reflectionFloor } from "./reflection.js";
+import { wingMirrors } from "./wingMirrors.js";
+
+// Match both gates in Crush.deform after neutral skins have been removed.
+// Wheels, wrist rotation, waves and cloth still use the same transforms.
+function needsSkin(instances, first, amount) {
+    const end = (first + amount) * 28;
+    for (let i = first * 28 + 24; i < end; i += 28) {
+        const kind = instances[i];
+        if ((kind === 1 || kind === 4) && instances[i + 2] > 0) return true;
+    }
+    return false;
+}
 
 // FrameUpload is pinned by C# only during render(). No view of WASM memory
 // survives a frame or crosses an await.
@@ -16,19 +31,24 @@ export class Frame {
         this.emitter = gl.createBuffer();
         this.instances = gl.createBuffer();
         this.vehicles = new VehicleSkin();
+        this.tracks = new WheelMap(gl, images.wheelMap.texture);
         this.lamps = new LampShadows();
         this.selection = new Uint32Array(4);
         gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.constants);
         gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, this.emitter);
     }
 
-    upload(bytes, scene, frame, items, n, groups, count, prints) {
+    upload(bytes, scene, frame, items, n, groups, count, prints, left, top, width, height) {
         const batches = new Int32Array(bytes.buffer, groups, count * 4);
         const meshes = this.library.meshes;
         for (let i = 0; i < batches.length; i += 4) {
             if (!meshes.has(batches[i])) this.library.missing.add(batches[i]);
         }
-        if (this.library.missing.size) return null;
+        if (this.library.missing.size) {
+            // A skipped draw may contain changes absent from the next rectangle.
+            this.tracks.invalidate();
+            return null;
+        }
 
         const gl = this.gl;
         const data = new Float32Array(bytes.buffer, items, n * (instanceSize / 4));
@@ -43,16 +63,17 @@ export class Frame {
         this.conditions[1] = 1 / scene.height;
         gl.bufferData(gl.UNIFORM_BUFFER, this.block, gl.STREAM_DRAW);
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.images.skinNodes.texture);
         const skin = new Float32Array(bytes.buffer, skinStart, 64 * 61 * 4);
         const impacts = new Float32Array(bytes.buffer, skinEnd, 160);
         const instances = this.vehicles.prepare(data, batches, this.library.models.size, skin, impacts);
         gl.bufferData(gl.ARRAY_BUFFER, instances, gl.STREAM_DRAW);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 61, gl.RGBA, gl.FLOAT, skin);
-        if (prints) {
-            gl.bindTexture(gl.TEXTURE_2D, this.images.wheelMap.texture);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2048, 2048, gl.RED, gl.UNSIGNED_BYTE, bytes, prints);
+        const rows = this.vehicles.changedRows(skin);
+        if (rows) {
+            gl.bindTexture(gl.TEXTURE_2D, this.images.skinNodes.texture);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, rows, gl.RGBA, gl.FLOAT, skin);
         }
+        this.tracks.upload(bytes, prints, left, top, width, height);
+        const f = new Float32Array(bytes.buffer, frame, 16384);
         const draws = [];
         for (let i = 0; i < batches.length; i += 4) {
             const mesh = meshes.get(batches[i]);
@@ -66,21 +87,27 @@ export class Frame {
             draws.push({
                 pass,
                 mesh,
-                draw:(visible, part, secondary) => {
-                    // Secondary cameras use a separate mesh for every car.
+                skinned:needsSkin(instances, first, amount),
+                // MirrorPS clips below 6 cm. Use the actual tide translation
+                // because the showroom moves the entire backdrop vertically.
+                reflected:!mesh.ocean || y + waveHeight(f[67]) >= reflectionFloor,
+                reflection:y <= 0 ? mesh.reflection : null,
+                draw:(visible, part, mode) => {
+                    const secondary = mode && mode !== "surface";
                     const model = secondary && mesh.compact ? mesh.compact : mesh;
+                    if (mode === "shadow" || mode === "reflection") part = model.projection ?? part;
                     if (cull && visible) {
-                        drawVisible(model, data, first, amount, this.instances, visible, part);
+                        drawVisible(model, instances, first, amount, this.instances, visible, part, data);
                         return;
                     }
-                    const cells = mesh.cells && (cell => visible(cell, x, y, z));
+                    const cells = mesh.cells && (x || y || z ? cell => visible(cell, x, y, z) : visible);
                     model.draw(first, amount, this.instances, cells, part);
                 }
             });
         }
-        const f = new Float32Array(bytes.buffer, frame, 16384);
         const refreshLamps = f[59] > .5 && this.lamps.changed(f, data, batches);
-        return {draws, f, refreshLamps};
+        const wings = f[83] > .5 ? wingMirrors(f, instances, batches, meshes, frustum(f)) : null;
+        return {draws, f, refreshLamps, wings};
     }
 
     lamp(index) {

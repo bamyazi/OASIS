@@ -20,8 +20,9 @@ export async function trafficIndices(catalog) {
 }
 
 export class Library {
-    constructor(gl, runtime, catalog, surfaces, traffic) {
+    constructor(gl, runtime, catalog, surfaces, traffic, native) {
         this.traffic = traffic;
+        this.native = native;
         this.surfaces = surfaces;
         this.gl = gl;
         this.runtime = runtime;
@@ -64,7 +65,10 @@ export class Library {
         async function next(lib) {
             while (queue.length) {
                 const [name, id] = queue.pop();
-                const [mesh] = readPack(lib.gl, lib.surfaces, await unpack(name), false, lib.traffic?.get(id));
+                const [mesh] = readPack(lib.gl, lib.surfaces, await unpack(name), false, {
+                    traffic:lib.traffic?.get(id),
+                    compact:!lib.native
+                });
                 lib.meshes.set(id, mesh);
             }
         }

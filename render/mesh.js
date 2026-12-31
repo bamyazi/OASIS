@@ -1,16 +1,37 @@
 import { localExtents } from "./visibility.js";
 import { vehicleDetail } from "./vehicleDetail.js";
+import { vehicleProjectionIndices } from "./vehicleProjection.js";
+import { oceanGrid } from "./oceanGrid.js";
+import { reflectedIndices } from "./reflection.js";
+import { mirrorGlass } from "./wingMirrors.js";
+import { CellDraws } from "./cellDraws.js";
 
 // Vertex and Instance are laid out by Graphics/DrawList.cs. Matrix4x4
 // rows become GLSL columns, including translation in the fourth column.
 const vertexSize = 48;
 export const instanceSize = 112;
 
+function indexBuffer(gl, indices) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    return buffer;
+}
+
 export class Mesh {
-    constructor(gl, surfaces, vertices, indices = null, cells = null, traffic = null) {
+    constructor(gl, surfaces, vertices, indices = null, cells = null, {traffic, projection} = {}) {
         this.gl = gl;
+        const ocean = !indices && oceanGrid(vertices);
+        if (ocean) {
+            vertices = ocean.vertices;
+            indices = ocean.indices;
+            cells = ocean.cells;
+        }
+        this.ocean = !!ocean;
         this.cells = cells;
-        this.extent = !indices && vertices.byteLength >= 48 * 96 ? localExtents(vertices) : null;
+        if (cells) this.cellDraws = new CellDraws(gl, cells.length);
+        if (indices && !cells) this.extent = localExtents(vertices, true);
+        else if (!indices && vertices.byteLength >= 48 * 96) this.extent = localExtents(vertices);
         this.firstInstance = -1;
         this.count = indices ? indices.length : vertices.byteLength / vertexSize;
         this.vao = gl.createVertexArray();
@@ -27,16 +48,18 @@ export class Mesh {
         this.parts = split.parts;
         this.surface = split.name;
         this.water = split.name === "WaterPS" || !!split.parts?.some(part => part.name === "WaterPS");
-        if (split.sorted) {
-            this.sorted = gl.createBuffer();
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.sorted);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, split.sorted, gl.STATIC_DRAW);
+        if (split.name === "VehiclePS" || split.parts?.some(part => part.name === "VehiclePS"))
+            this.glass = mirrorGlass(vertices);
+        const reflected = cells && !ocean && reflectedIndices(vertices, indices, cells);
+        if (reflected) {
+            this.reflection = {index:indexBuffer(gl, reflected.indices), cells:reflected.cells, first:0};
         }
-        if (indices) {
-            this.index = gl.createBuffer();
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.index);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+        if (projection) {
+            this.projection = {index:indexBuffer(gl, projection), first:0, count:projection.length};
         }
+        if (split.sorted) this.sorted = indexBuffer(gl, split.sorted);
+        if (indices) this.index = indexBuffer(gl, indices);
+        this.boundIndex = this.index ?? this.sorted;
         for (let i = 4; i < 11; i++) {
             gl.enableVertexAttribArray(i);
             gl.vertexAttribDivisor(i, 1);
@@ -45,35 +68,31 @@ export class Mesh {
     }
 
     draw(first, count, instances, visible, part) {
+        const cells = part ? part.cells : this.cells;
+        const offset = part ? part.first : 0;
+        if (cells && !this.cellDraws.collect(cells, offset, visible)) return;
+
         const gl = this.gl;
         gl.bindVertexArray(this.vao);
         // The frame buffer is orphaned in place. The VAO can keep its
         // instance pointers across cameras and frames with the same offset.
-        if (first !== this.firstInstance) {
+        if (first !== this.firstInstance || instances !== this.instanceBuffer) {
             gl.bindBuffer(gl.ARRAY_BUFFER, instances);
             for (let i = 0; i < 7; i++)
                 gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, instanceSize, first * instanceSize + 16 * i);
             this.firstInstance = first;
+            this.instanceBuffer = instances;
         }
-        if (this.sorted) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part ? this.sorted : this.index || null);
+        // Element buffer bindings belong to this VAO and survive camera
+        // switches, even when another mesh has been drawn in between.
+        const buffer = part ? part.index ?? this.sorted : this.index;
+        if (buffer !== this.boundIndex) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer || null);
+            this.boundIndex = buffer;
+        }
         if (!part && !this.index) return gl.drawArraysInstanced(gl.TRIANGLES, 0, this.count, count);
-        const cells = part ? part.cells : this.cells;
-        let offset = part ? part.first : 0;
-        if (!cells) {
-            gl.drawElementsInstanced(gl.TRIANGLES, part ? part.count : this.count, gl.UNSIGNED_INT, offset * 4, count);
-            return;
-        }
-        let length = 0;
-        for (const cell of cells) {
-            if (visible(cell)) {
-                length += cell.count;
-                continue;
-            }
-            if (length) gl.drawElements(gl.TRIANGLES, length, gl.UNSIGNED_INT, offset * 4);
-            offset += length + cell.count;
-            length = 0;
-        }
-        if (length) gl.drawElements(gl.TRIANGLES, length, gl.UNSIGNED_INT, offset * 4);
+        if (cells) return this.cellDraws.submit();
+        gl.drawElementsInstanced(gl.TRIANGLES, part ? part.count : this.count, gl.UNSIGNED_INT, offset * 4, count);
     }
 
     release() {
@@ -81,6 +100,8 @@ export class Mesh {
         this.gl.deleteVertexArray(this.vao);
         this.gl.deleteBuffer(this.buffer);
         if (this.sorted) this.gl.deleteBuffer(this.sorted);
+        if (this.reflection) this.gl.deleteBuffer(this.reflection.index);
+        if (this.projection) this.gl.deleteBuffer(this.projection.index);
         if (this.index) this.gl.deleteBuffer(this.index);
     }
 }
@@ -88,18 +109,24 @@ export class Mesh {
 // Each cell contains whole triangles. Use a conservative AABB test against
 // the actual view matrix so wide bridges and mountains survive near culling.
 export function frustum(vp) {
-    const planes = [];
+    // One array per camera. Use doubles to preserve the original
+    // JS plane tests at far-away cell boundaries.
+    const planes = new Float64Array(6 * 4);
+    let cursor = 0;
     for (let i = 0; i < 3; i++) {
-        for (const sign of [-1, 1]) {
-            const a = vp[3] + sign * vp[i];
-            const b = vp[7] + sign * vp[i + 4];
-            const c = vp[11] + sign * vp[i + 8];
-            const d = vp[15] + sign * vp[i + 12];
-            planes.push({a, b, c, d});
+        for (let sign = -1; sign <= 1; sign += 2) {
+            planes[cursor++] = vp[3] + sign * vp[i];
+            planes[cursor++] = vp[7] + sign * vp[i + 4];
+            planes[cursor++] = vp[11] + sign * vp[i + 8];
+            planes[cursor++] = vp[15] + sign * vp[i + 12];
         }
     }
     return (cell, x = 0, y = 0, z = 0) => {
-        for (const {a,b,c,d} of planes) {
+        for (let i = 0; i < planes.length; i += 4) {
+            const a = planes[i];
+            const b = planes[i + 1];
+            const c = planes[i + 2];
+            const d = planes[i + 3];
             if ((a >= 0 ? cell.maxX : cell.x) * a + (b >= 0 ? cell.maxY : cell.y) * b
                 + (c >= 0 ? cell.maxZ : cell.z) * c + d + x * a + y * b + z * c < 0) return false;
         }
@@ -107,7 +134,7 @@ export function frustum(vp) {
     };
 }
 
-export function readPack(gl, surfaces, bytes, scenery, traffic) {
+export function readPack(gl, surfaces, bytes, scenery, {traffic, compact = false} = {}) {
     const ints = new Uint32Array(bytes);
     const floats = new Float32Array(bytes);
     let i = 0;
@@ -125,8 +152,9 @@ export function readPack(gl, surfaces, bytes, scenery, traffic) {
         i += length;
         const indices = new Uint32Array(bytes, i * 4, count);
         i += count;
-        const mesh = new Mesh(gl, surfaces, vertices, indices, scenery ? cells : null, traffic);
-        const detail = !scenery && vehicleDetail(vertices, indices);
+        const detail = !scenery && compact && vehicleDetail(vertices, indices);
+        const projection = !scenery && !detail && vehicleProjectionIndices(vertices, indices);
+        const mesh = new Mesh(gl, surfaces, vertices, indices, scenery ? cells : null, {traffic, projection});
         if (detail) mesh.compact = new Mesh(gl, surfaces, detail.vertices, detail.indices);
         result.push(mesh);
     }

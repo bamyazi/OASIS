@@ -12,13 +12,13 @@ export async function createRenderer(canvas, runtimeTask, catalog, report) {
     const gl = canvas.getContext("webgl2", {alpha:false, antialias:false, powerPreference:"high-performance"});
     if (!gl) throw new Error("WebGL 2 is required. Enable hardware acceleration or try another browser.");
     const {views, images, resize} = createTargets(gl);
-    // Pin the main camera and its buffers for matching desktop captures.
-    const native = new URLSearchParams(location.search).get("quality") === "native";
+    // Full geometry and native render targets are the public default.
+    const native = new URLSearchParams(location.search).get("quality") !== "adaptive";
     const pacing = native ? null : new FramePacing();
     const [{handles, groups}, maps, runtime, traffic] = await Promise.all([
         programs(gl, report), materials(gl), runtimeTask, native ? new Map() : trafficIndices(catalog)
     ]);
-    const library = new Library(gl, runtime, catalog, new Surfaces(groups), traffic);
+    const library = new Library(gl, runtime, catalog, new Surfaces(groups), traffic, native);
     const passes = bindings(gl, handles, {...images, ...maps});
     const frame = new Frame(gl, library, images);
     const draw = pipeline(gl, views, passes, frame);

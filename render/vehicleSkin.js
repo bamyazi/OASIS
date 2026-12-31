@@ -5,9 +5,11 @@ export class VehicleSkin {
     constructor() {
         this.clean = new Uint8Array(10);
         this.staging = new Float32Array(0);
+        this.uploaded = new Uint32Array(0);
     }
 
     prepare(data, batches, models, nodes, impacts) {
+        this.activeNodes = 0;
         for (let car = 0; car < this.clean.length; car++) {
             const start = car * 52 * 4;
             let clean = true;
@@ -25,10 +27,35 @@ export class VehicleSkin {
             for (let j = first; j < end; j++) {
                 const fx = j * 28 + 24;
                 if (output[fx] !== 1 && output[fx] !== 4) continue;
-                const driver = (output[fx + 2] - 1) / 52;
+                const start = output[fx + 2] - 1;
+                if (start < 0) continue;
+                const driver = start / 52;
                 if (this.clean[driver]) output[fx + 2] = 0;
+                else this.activeNodes = Math.max(this.activeNodes, start + 52);
             }
         }
         return output;
+    }
+
+    // ImpactSkin stops moving once the brief elastic response settles.
+    // Cache the submitted bits, including loose panel slots. Never retain
+    // a view of the pinned frame after upload.
+    changedRows(nodes) {
+        const count = this.activeNodes * 4;
+        if (!count) return 0;
+        const rows = Math.ceil(this.activeNodes / 64);
+        // Retain the whole last row too. Its tail may belong to a driver
+        // who becomes visible again on a later frame.
+        const length = Math.min(rows * 64 * 4, nodes.length);
+        const words = new Uint32Array(nodes.buffer, nodes.byteOffset, length);
+        if (this.uploaded.length < length) {
+            this.uploaded = new Uint32Array(length);
+        } else {
+            let i = 0;
+            while (i < count && words[i] === this.uploaded[i]) i++;
+            if (i === count) return 0;
+        }
+        this.uploaded.set(words);
+        return rows;
     }
 }
