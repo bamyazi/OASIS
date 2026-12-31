@@ -19,7 +19,7 @@ export async function createRenderer(canvas, runtimeTask, catalog, report) {
         programs(gl, report), materials(gl), runtimeTask, native ? new Map() : trafficIndices(catalog)
     ]);
     const library = new Library(gl, runtime, catalog, new Surfaces(groups), traffic, native);
-    const passes = bindings(gl, handles, {...images, ...maps});
+    const {passes, refresh} = bindings(gl, handles, {...images, ...maps});
     const frame = new Frame(gl, library, images);
     const draw = pipeline(gl, views, passes, frame);
     function render(...args) {
@@ -30,7 +30,10 @@ export async function createRenderer(canvas, runtimeTask, catalog, report) {
         const racing = camera[73] === 0;
         const wetNight = camera[59] > .5 && camera[67] > 0;
         const scale = pacing?.sample(performance.now(), racing, wetNight);
-        if (scale) resize(scale);
+        if (scale) {
+            resize(scale);
+            refresh();
+        }
         const scene = frame.upload(bytes, views.scene, ...args);
         if (scene) draw(scene);
     }
